@@ -1,4 +1,4 @@
-name: Build APK
+name: Build APK and Windows app
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,19 +22,43 @@ jobs:
           gradle-version: "8.10.2"
       - name: Build
         run: gradle assembleRelease --stacktrace --no-daemon
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk PhotoDrop.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk PhotoDrop.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: PhotoDrop
+          name: apk
           path: PhotoDrop.apk
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller
+      - name: Build PhotoDrop.exe
+        run: pyinstaller --onefile --noconsole --name PhotoDrop pc/photodrop_pc.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: dist/PhotoDrop.exe
+
+  release:
+    needs: [apk, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
           name: PhotoDrop 1.${{ github.run_number }}
           body: |
-            Install on your phone: download **PhotoDrop.apk** below and open it.
-            Always-latest link: https://github.com/${{ github.repository }}/releases/latest/download/PhotoDrop.apk
-          files: PhotoDrop.apk
+            📱 Phone: https://github.com/${{ github.repository }}/releases/latest/download/PhotoDrop.apk
+            💻 Laptop: https://github.com/${{ github.repository }}/releases/latest/download/PhotoDrop.exe
+          files: |
+            PhotoDrop.apk
+            PhotoDrop.exe
           make_latest: true
