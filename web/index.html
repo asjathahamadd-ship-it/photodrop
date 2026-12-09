@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PhotoDrop</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--navy:#1e3a5f;--gold:#f5b300;--bg:#f1f4f8;--line:#dde3ea;--mute:#64748b}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:#0f172a}
+button{font:inherit;cursor:pointer}
+.login{min-height:100vh;display:grid;place-items:center;background:var(--navy)}
+.login form{background:#fff;border-radius:18px;padding:32px;width:min(360px,92vw);display:grid;gap:12px}
+.login h1{margin:0;color:var(--navy)}.login p{margin:0 0 8px;color:var(--mute)}
+input{font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px}
+.pri{background:var(--navy);color:#fff;border:0;border-radius:10px;padding:12px 16px;font-weight:600}
+.err{color:#dc2626;min-height:1.2em}
+header{background:var(--navy);color:#fff;padding:14px 24px;display:flex;align-items:center;gap:14px}
+header h1{font-size:20px;margin:0}header .sp{flex:1}header small{opacity:.75}
+header button{background:transparent;border:1px solid #ffffff55;color:#fff;border-radius:8px;padding:7px 12px}
+.bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);padding:10px 24px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar .sp{flex:1}
+.bar button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 13px;font-size:14px}
+.bar button.go{background:var(--gold);border-color:var(--gold);font-weight:700}
+.bar button:disabled{opacity:.4;cursor:default}
+main{padding:8px 24px 60px}
+.day{margin-top:22px}.day h2{font-size:17px;margin:0 0 10px;display:flex;align-items:center;gap:10px}
+.day h2 small{color:var(--mute);font-weight:400}.day h2 button{border:1px solid var(--line);background:#fff;border-radius:7px;padding:4px 10px;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.t{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#d5dce5;cursor:pointer;outline:3px solid transparent;outline-offset:-3px}
+.t img,.t video{width:100%;height:100%;object-fit:cover;display:block}
+.t.on{outline-color:var(--gold)}
+.t .ck{position:absolute;top:7px;left:7px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:#0004;color:transparent;display:grid;place-items:center;font-weight:700;font-size:14px}
+.t.on .ck{background:var(--gold);color:#000}
+.t .zm{position:absolute;bottom:7px;right:7px;border:0;background:#000a;color:#fff;border-radius:7px;width:30px;height:30px}
+.t .vid{position:absolute;top:7px;right:7px;background:#000a;color:#fff;border-radius:6px;padding:1px 6px;font-size:12px}
+.empty{text-align:center;color:var(--mute);padding:80px 20px;line-height:1.7}
+#view{position:fixed;inset:0;background:#000e;display:none;align-items:center;justify-content:center;z-index:20}
+#view img,#view video{max-width:94vw;max-height:90vh}
+#view .x{position:absolute;top:14px;right:20px;color:#fff;font-size:34px;background:none;border:0}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 20px;border-radius:10px;display:none;z-index:30;max-width:90vw}
+</style>
+</head>
+<body>
+<div class="login" id="login" hidden>
+  <form id="lf">
+    <h1>📷 PhotoDrop</h1><p>Log in with your ADCC QS username and password</p>
+    <input name="u" placeholder="Username" autocomplete="username" required>
+    <input name="p" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="pri" id="lb">Log in</button><div class="err" id="le"></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header><h1>📷 PhotoDrop</h1><small id="who"></small><span class="sp"></span>
+    <button onclick="load()">↻ Refresh</button><button onclick="sb.auth.signOut().then(()=>location.reload())">Log out</button></header>
+  <div class="bar">
+    <b id="count">0 selected</b><span class="sp"></span>
+    <button onclick="selAll(true)">Select all</button><button onclick="selAll(false)">Clear</button>
+    <button class="go need" onclick="copyOne()" disabled>📋 Copy</button>
+    <button class="go need" onclick="copyFolder()" disabled>📂 Copy to folder…</button>
+    <button class="need" onclick="download()" disabled>⬇ Download</button>
+    <button class="need" onclick="del()" disabled>🗑 Delete</button>
+  </div>
+  <main id="main"></main>
+</div>
+<div id="view" onclick="closeView(event)"><button class="x">×</button><div id="vbox"></div></div>
+<div id="toast"></div>
+
+<script>
+const SB_URL='https://lfyivbmwdgovvmbkxnqv.supabase.co',SB_KEY='sb_publishable_lQvZkU-cNR2DyqF7uAbBzA_JMpW1KBq',DOMAIN='adcc-qs.app',BUCKET='photodrop';
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const $=s=>document.querySelector(s),VID=/\.(mp4|mov|3gp|mkv|webm|m4v)$/i;
+let uid=null,days=[],urls={},sel=new Set();
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(t,ms=3500){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',ms)}
+
+/* ---- login ---- */
+$('#lf').onsubmit=async e=>{e.preventDefault();const f=e.target,u=f.u.value.trim().toLowerCase();$('#lb').disabled=true;$('#le').textContent='';
+  const {error}=await sb.auth.signInWithPassword({email:u.includes('@')?u:u+'@'+DOMAIN,password:f.p.value});
+  $('#lb').disabled=false;if(error){$('#le').textContent='Wrong username or password';return}start()};
+async function start(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){$('#login').hidden=false;$('#app').hidden=true;return}
+  uid=session.user.id;$('#who').textContent=session.user.email.split('@')[0];
+  $('#login').hidden=true;$('#app').hidden=false;load();
+}
+
+/* ---- load photos: <uid>/<YYYY-MM-DD>/<file> ---- */
+async function list(prefix){let out=[],off=0;while(true){const {data,error}=await sb.storage.from(BUCKET).list(prefix,{limit:1000,offset:off,sortBy:{column:'name',order:'asc'}});if(error)throw error;out=out.concat(data);if(data.length<1000)return out;off+=1000}}
+async function load(){
+  $('#main').innerHTML='<div class="empty">Loading…</div>';
+  try{
+    const folders=(await list(uid)).filter(x=>!x.id&&/^\d{4}-\d\d-\d\d$/.test(x.name)).map(x=>x.name).sort().reverse();
+    days=await Promise.all(folders.map(async d=>({date:d,files:(await list(uid+'/'+d)).filter(x=>x.id&&x.name!=='.emptyFolderPlaceholder').map(x=>({path:`${uid}/${d}/${x.name}`,name:x.name,size:x.metadata?.size||0}))})));
+    days=days.filter(d=>d.files.length);
+    const all=days.flatMap(d=>d.files.map(f=>f.path));
+    for(let i=0;i<all.length;i+=200){const {data}=await sb.storage.from(BUCKET).createSignedUrls(all.slice(i,i+200),3600*6);(data||[]).forEach(x=>{if(x.signedUrl)urls[x.path]=x.signedUrl})}
+    [...sel].forEach(p=>{if(!all.includes(p))sel.delete(p)});
+    draw();
+  }catch(e){$('#main').innerHTML=`<div class="empty">Couldn't load photos: ${esc(e.message||e)}</div>`}
+}
+function nice(d){return new Date(d+'T00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}
+function draw(){
+  if(!days.length){$('#main').innerHTML='<div class="empty">No photos yet.<br>On your phone: Gallery → select photos → <b>Share → PhotoDrop</b> → pick the date.</div>';upd();return}
+  $('#main').innerHTML=days.map(d=>`<section class="day"><h2>${nice(d.date)} <small>${d.files.length} item${d.files.length>1?'s':''}</small><button onclick="selDay('${d.date}')">Select day</button></h2><div class="grid">`+
+    d.files.map(f=>{const u=urls[f.path]||'',v=VID.test(f.name);return`<div class="t${sel.has(f.path)?' on':''}" data-p="${esc(f.path)}" onclick="tog(this)">${v?`<video src="${u}#t=0.1" preload="metadata" muted></video><span class="vid">▶ video</span>`:`<img src="${u}" loading="lazy" alt="">`}<span class="ck">✓</span><button class="zm" title="View large" onclick="event.stopPropagation();openView('${esc(f.path)}')">⤢</button></div>`}).join('')+`</div></section>`).join('');
+  upd();
+}
+function upd(){$('#count').textContent=sel.size+' selected';document.querySelectorAll('.need').forEach(b=>b.disabled=!sel.size)}
+function tog(el){const p=el.dataset.p;sel.has(p)?sel.delete(p):sel.add(p);el.classList.toggle('on',sel.has(p));upd()}
+function selAll(on){document.querySelectorAll('.t').forEach(el=>{on?sel.add(el.dataset.p):sel.delete(el.dataset.p);el.classList.toggle('on',on)});upd()}
+function selDay(d){const els=[...document.querySelectorAll('.t')].filter(el=>el.dataset.p.split('/')[1]===d),all=els.every(el=>sel.has(el.dataset.p));els.forEach(el=>{all?sel.delete(el.dataset.p):sel.add(el.dataset.p);el.classList.toggle('on',!all)});upd()}
+function openView(p){$('#vbox').innerHTML=VID.test(p)?`<video src="${urls[p]}" controls autoplay>`:`<img src="${urls[p]}">`;$('#view').style.display='flex'}
+function closeView(e){if(e.target.tagName==='IMG'||e.target.tagName==='VIDEO')return;$('#view').style.display='none';$('#vbox').innerHTML=''}
+addEventListener('keydown',e=>{if(e.key==='Escape')closeView({target:{}})});
+
+/* ---- actions ---- */
+const blobOf=async p=>{const r=await fetch(urls[p]);if(!r.ok)throw new Error('download failed');return r.blob()};
+const fname=p=>p.split('/').pop(),dateOf=p=>p.split('/')[1];
+async function copyOne(){
+  const ps=[...sel];if(ps.length>1)return toast('Copy works for one photo at a time. For many photos use 📂 Copy to folder');
+  if(VID.test(ps[0]))return toast('Videos can\'t be copied to the clipboard. Use 📂 Copy to folder');
+  try{toast('Copying…');const bmp=await createImageBitmap(await blobOf(ps[0])),c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);
+    const png=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);
+    toast('✓ Copied. Press Ctrl+V in Word, Excel, email or WhatsApp')}catch(e){toast('Copy failed: '+(e.message||e))}
+}
+async function copyFolder(){
+  if(!window.showDirectoryPicker)return download();
+  let dir;try{dir=await showDirectoryPicker({mode:'readwrite'})}catch{return}
+  const ps=[...sel];let ok=0;
+  for(let i=0;i<ps.length;i++){toast(`Copying ${i+1} of ${ps.length}…`,60000);
+    try{const sub=await dir.getDirectoryHandle(dateOf(ps[i]),{create:true});let name=fname(ps[i]),n=1;const ext=(name.match(/\.\w+$/)||[''])[0],base=name.slice(0,name.length-ext.length);
+      while(true){try{await sub.getFileHandle(name);name=`${base}_${n++}${ext}`}catch{break}}
+      const w=await (await sub.getFileHandle(name,{create:true})).createWritable();await w.write(await blobOf(ps[i]));await w.close();ok++}catch(e){}}
+  toast(`✓ Copied ${ok} of ${ps.length} into "${dir.name}" (one folder per date)`,6000);
+}
+async function download(){
+  const ps=[...sel];let ok=0;
+  for(let i=0;i<ps.length;i++){toast(`Downloading ${i+1} of ${ps.length}…`,60000);
+    try{const a=document.createElement('a');a.href=URL.createObjectURL(await blobOf(ps[i]));a.download=dateOf(ps[i])+'_'+fname(ps[i]);document.body.appendChild(a);a.click();a.remove();ok++;await new Promise(r=>setTimeout(r,300))}catch{}}
+  toast(`✓ ${ok} downloaded to your Downloads folder`,5000);
+}
+async function del(){
+  const ps=[...sel];if(!confirm(`Delete ${ps.length} item(s) from PhotoDrop? This can't be undone.`))return;
+  const {error}=await sb.storage.from(BUCKET).remove(ps);if(error)return toast('Delete failed: '+error.message);
+  sel.clear();toast(`Deleted ${ps.length}`);load();
+}
+start();
+</script>
+</body>
+</html>
