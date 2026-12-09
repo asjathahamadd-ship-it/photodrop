@@ -119,28 +119,39 @@ addEventListener('keydown',e=>{if(e.key==='Escape')closeView({target:{}})});
 /* ---- actions ---- */
 const blobOf=async p=>{const r=await fetch(urls[p]);if(!r.ok)throw new Error('download failed');return r.blob()};
 const fname=p=>p.split('/').pop(),dateOf=p=>p.split('/')[1];
-async function copyOne(){
-  const ps=[...sel];if(ps.length>1)return toast('Copy works for one photo at a time. For many photos use 📂 Copy to folder');
-  if(VID.test(ps[0]))return toast('Videos can\'t be copied to the clipboard. Use 📂 Copy to folder');
-  try{toast('Copying…');const bmp=await createImageBitmap(await blobOf(ps[0])),c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);
-    const png=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);
-    toast('✓ Copied. Press Ctrl+V in Word, Excel, email or WhatsApp')}catch(e){toast('Copy failed: '+(e.message||e))}
+function copyOne(){
+  const ps=[...sel];if(!ps.length)return;
+  if(ps.length>1){toast('Several photos: choose a folder and they will be copied there');return copyFolder()}
+  if(VID.test(ps[0]))return toast('Videos can\'t go on the clipboard. Use 📂 Copy to folder');
+  toast('Copying…',20000);
+  // the clipboard request must start inside the click, so pass it a promise of the image
+  const png=(async()=>{const bmp=await createImageBitmap(await blobOf(ps[0])),k=Math.min(1,2400/Math.max(bmp.width,bmp.height)),c=document.createElement('canvas');
+    c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/png'))})();
+  navigator.clipboard.write([new ClipboardItem({'image/png':png})])
+    .then(()=>toast('✓ Copied. Press Ctrl+V in Word, Excel, email or WhatsApp',5000))
+    .catch(e=>toast('Copy failed ('+(e.message||e)+'). Use 📂 Copy to folder instead',7000));
 }
 async function copyFolder(){
   if(!window.showDirectoryPicker)return download();
-  let dir;try{dir=await showDirectoryPicker({mode:'readwrite'})}catch{return}
-  const ps=[...sel];let ok=0;
+  let dir;try{dir=await showDirectoryPicker({mode:'readwrite',startIn:'pictures'})}catch(e){if(e.name!=='AbortError')toast('Folder access failed: '+e.message);return}
+  const ps=[...sel];let ok=0,lastErr='';
   for(let i=0;i<ps.length;i++){toast(`Copying ${i+1} of ${ps.length}…`,60000);
     try{const sub=await dir.getDirectoryHandle(dateOf(ps[i]),{create:true});let name=fname(ps[i]),n=1;const ext=(name.match(/\.\w+$/)||[''])[0],base=name.slice(0,name.length-ext.length);
       while(true){try{await sub.getFileHandle(name);name=`${base}_${n++}${ext}`}catch{break}}
-      const w=await (await sub.getFileHandle(name,{create:true})).createWritable();await w.write(await blobOf(ps[i]));await w.close();ok++}catch(e){}}
-  toast(`✓ Copied ${ok} of ${ps.length} into "${dir.name}" (one folder per date)`,6000);
+      const blob=await blobOf(ps[i]),w=await (await sub.getFileHandle(name,{create:true})).createWritable();await w.write(blob);await w.close();ok++}catch(e){lastErr=e.message||String(e)}}
+  toast(ok===ps.length?`✓ Copied ${ok} photos into "${dir.name}" → date folders`:`Copied ${ok} of ${ps.length}. Problem: ${lastErr}`,8000);
 }
 async function download(){
-  const ps=[...sel];let ok=0;
-  for(let i=0;i<ps.length;i++){toast(`Downloading ${i+1} of ${ps.length}…`,60000);
-    try{const a=document.createElement('a');a.href=URL.createObjectURL(await blobOf(ps[i]));a.download=dateOf(ps[i])+'_'+fname(ps[i]);document.body.appendChild(a);a.click();a.remove();ok++;await new Promise(r=>setTimeout(r,300))}catch{}}
-  toast(`✓ ${ok} downloaded to your Downloads folder`,5000);
+  const ps=[...sel];if(!ps.length)return;
+  try{
+    if(ps.length===1){const a=document.createElement('a');a.href=URL.createObjectURL(await blobOf(ps[0]));a.download=dateOf(ps[0])+'_'+fname(ps[0]);a.click();return toast('✓ Downloaded',4000)}
+    if(!window.JSZip){await new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';sc.onload=res;sc.onerror=()=>rej(new Error('could not load zip tool'));document.head.appendChild(sc)})}
+    const z=new JSZip();
+    for(let i=0;i<ps.length;i++){toast(`Preparing ${i+1} of ${ps.length}…`,60000);z.file(dateOf(ps[i])+'/'+fname(ps[i]),await blobOf(ps[i]))}
+    toast('Making ZIP…',60000);const blob=await z.generateAsync({type:'blob',compression:'STORE'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`PhotoDrop_${new Date().toISOString().slice(0,10)}.zip`;a.click();
+    toast(`✓ ${ps.length} photos downloaded as one ZIP (check Downloads)`,6000);
+  }catch(e){toast('Download failed: '+(e.message||e),7000)}
 }
 async function del(){
   const ps=[...sel];if(!confirm(`Delete ${ps.length} item(s) from PhotoDrop? This can't be undone.`))return;
